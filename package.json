@@ -1,0 +1,39 @@
+{
+  "name": "elastic-mcp",
+  "version": "1.0.0",
+  "description": "Model Context Protocol server for Elasticsearch (search, index inspection, cluster info; read-only by default with optional write tools)",
+  "main": "src/index.js",
+  "bin": {
+    "elastic-mcp": "src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "start": "node src/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "elasticsearch",
+    "elastic"
+  ],
+  "author": "David Csirmaz",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@elastic/elasticsearch": "^9.4.2",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "elasticsearch8": "npm:@elastic/elasticsearch@^8.19.1",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.1",
+    "typescript": "^6.0.3"
+  }
+}
