@@ -37,13 +37,20 @@ function stringifyValue(value) {
 }
 
 /**
- * Wrap an error as a failed tool result.
+ * Wrap an error as a failed tool result. Authorization failures (403 /
+ * `security_exception`) get an appended hint pointing at the usual workaround:
+ * the queried name may be an alias or restricted index, so the concrete backing
+ * index pattern (or `list_indices` / `get_aliases`) often succeeds where it didn't.
  *
  * @param {unknown} error
  * @returns {CallToolResult}
  */
 function errorResult(error) {
-    return { content: [{ type: 'text', text: `Error: ${describeError(error)}` }], isError: true };
+    const hint = isAuthorizationError(error)
+        ? ' Hint: the queried name may be an alias or a restricted index requiring privileges you lack. '
+            + 'Try the concrete backing index pattern (e.g. "name-*"), or run list_indices / get_aliases to see resolvable names.'
+        : '';
+    return { content: [{ type: 'text', text: `Error: ${describeError(error)}${hint}` }], isError: true };
 }
 
 /**

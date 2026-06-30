@@ -52,6 +52,23 @@ test('errorResult: surfaces Elasticsearch ResponseError status and reason', () =
     assert.equal(firstText(errorResult(responseError)), 'Error: [400] unknown field [aggz]');
 });
 
+test('errorResult: appends an alias/restricted-index hint for authorization failures', () => {
+    const forbidden = Object.assign(new Error('security_exception'), {
+        statusCode: 403,
+        body: { error: { type: 'security_exception', reason: 'action [indices:data/read/search] is unauthorized for user [x] on indices [logs]' } }
+    });
+    const text = firstText(errorResult(forbidden));
+    assert.match(text, /\[403\] action \[indices:data\/read\/search\]/);
+    assert.match(text, /Hint:/);
+    assert.match(text, /alias or a restricted index/);
+    assert.match(text, /list_indices \/ get_aliases/);
+});
+
+test('errorResult: does not append the hint for non-authorization errors', () => {
+    const text = firstText(errorResult(new Error('boom')));
+    assert.doesNotMatch(text, /Hint:/);
+});
+
 test('jsonResult: reports undefined instead of producing an undefined text field', () => {
     const result = jsonResult(undefined);
     assert.equal(firstText(result), '(no content)');
