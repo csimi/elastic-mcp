@@ -141,20 +141,54 @@ function registerIndexTools(server, client) {
         (args) => toToolResult(() => client.indices.getSettings({ index: args.index }))
     );
 
+    // Remember, for the lifetime of the process, that _cat/aliases was rejected for lack of the
+    // cluster "monitor" privilege, so later calls skip the doomed attempt and go straight to the
+    // index-level fallback.
+    let catAliasesUnauthorized = false;
+
+    /**
+     * List aliases via the Resolve Index API, which is authorized by the index-level
+     * "view_index_metadata" privilege (unlike _cat/aliases, which needs cluster "monitor").
+     *
+     * @param {string} [name]
+     * @returns {Promise<object>}
+     */
+    const resolveAliases = async (name) => {
+        const resolved = await client.indices.resolveIndex({ name: name ?? '*' });
+        return {
+            note: '_cat/aliases requires the cluster "monitor" privilege, which is unavailable; '
+                + 'listed via _resolve/index instead. Each alias is reported with the concrete indices it points to.',
+            aliases: resolved.aliases
+        };
+    };
+
     server.registerTool(
         'get_aliases',
         {
             title: 'Get aliases',
-            description: 'List index aliases, optionally filtered by name (equivalent to _cat/aliases).',
+            description: 'List index aliases, optionally filtered by name (equivalent to _cat/aliases). '
+                + 'Falls back to the index-level _resolve/index API when the cluster "monitor" privilege is missing.',
             annotations: { readOnlyHint: true },
             inputSchema: {
                 name: z.string().optional().describe('Optional alias name or pattern to filter by')
             }
         },
-        (args) => toToolResult(() => client.cat.aliases({
-            name: args.name,
-            format: 'json'
-        }))
+        (args) => toToolResult(async () => {
+            if (catAliasesUnauthorized) {
+                return resolveAliases(args.name);
+            }
+
+            try {
+                return await client.cat.aliases({ name: args.name, format: 'json' });
+            } catch (error) {
+                if (!isAuthorizationError(error)) {
+                    throw error;
+                }
+
+                catAliasesUnauthorized = true;
+                return resolveAliases(args.name);
+            }
+        })
     );
 }
 

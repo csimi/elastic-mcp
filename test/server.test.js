@@ -26,8 +26,9 @@ const { buildServer } = require('../src/server.js');
  * tools call, recording every request path so callers can assert on routing.
  *
  * @param {string} [version] - Version number reported at the root endpoint (default 9.0.0).
- * @param {{ forbidRoot?: boolean, forbidCat?: boolean, forbidMapping?: boolean }} [options] - When set, those
- *   endpoints return 403, simulating a key without the cluster `monitor` / index `view_index_metadata` privilege.
+ * @param {{ forbidRoot?: boolean, forbidCat?: boolean, forbidCatAliases?: boolean, forbidMapping?: boolean }} [options] -
+ *   When set, those endpoints return 403, simulating a key without the cluster `monitor` / index
+ *   `view_index_metadata` privilege.
  * @returns {Promise<FakeEs>}
  */
 function startFakeEs(version = '9.0.0', options = {}) {
@@ -91,7 +92,7 @@ function startFakeEs(version = '9.0.0', options = {}) {
             return;
         }
         if (path.includes('/_resolve/index')) {
-            send(200, { indices: [{ name: 'idx', attributes: ['open'] }], aliases: [], data_streams: [] });
+            send(200, { indices: [{ name: 'idx', attributes: ['open'] }], aliases: [{ name: 'idx-alias', indices: ['idx'] }], data_streams: [] });
             return;
         }
         if (path.endsWith('/_field_caps')) {
@@ -112,6 +113,14 @@ function startFakeEs(version = '9.0.0', options = {}) {
                 return;
             }
             send(200, [{ index: 'idx', health: 'green', 'docs.count': '5' }]);
+            return;
+        }
+        if (path.includes('/_cat/aliases')) {
+            if (options.forbidCatAliases === true) {
+                send(403, { error: { type: 'security_exception', reason: 'action [cluster:monitor/...] is unauthorized' }, status: 403 });
+                return;
+            }
+            send(200, [{ alias: 'idx-alias', index: 'idx' }]);
             return;
         }
         if (path.includes('/_doc/')) {
@@ -421,6 +430,43 @@ test('list_indices remembers the fallback and stops retrying _cat/indices', asyn
         const catAttempts = fake.paths.filter((path) => path.split('?')[0].endsWith('/_cat/indices'));
         const resolveAttempts = fake.paths.filter((path) => path.includes('/_resolve/index'));
         assert.equal(catAttempts.length, 1, 'should attempt _cat/indices only once');
+        assert.equal(resolveAttempts.length, 3, 'should use _resolve/index on every call');
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('get_aliases returns _cat/aliases output when authorized', async () => {
+    const fake = await startFakeEs('8.18.0');
+    const { mcp, close } = await connectMcp(fake.url, 8);
+    try {
+        const result = /** @type {CallToolResult} */ (await mcp.callTool({ name: 'get_aliases', arguments: {} }));
+        assert.equal(result.isError, undefined);
+        assert.match(firstText(result), /"alias": ?"idx-alias"/);
+        assert.ok(fake.paths.every((path) => !path.includes('/_resolve/index')), 'should not call _resolve/index when authorized');
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('get_aliases falls back to _resolve/index and remembers it across calls', async () => {
+    const fake = await startFakeEs('8.18.0', { forbidCatAliases: true });
+    const { mcp, close } = await connectMcp(fake.url, 8);
+    try {
+        const first = /** @type {CallToolResult} */ (await mcp.callTool({ name: 'get_aliases', arguments: {} }));
+        assert.equal(first.isError, undefined);
+        const text = firstText(first);
+        assert.match(text, /_resolve\/index/);
+        assert.match(text, /"name": ?"idx-alias"/);
+
+        await mcp.callTool({ name: 'get_aliases', arguments: {} });
+        await mcp.callTool({ name: 'get_aliases', arguments: {} });
+
+        const catAttempts = fake.paths.filter((path) => path.split('?')[0].includes('/_cat/aliases'));
+        const resolveAttempts = fake.paths.filter((path) => path.includes('/_resolve/index'));
+        assert.equal(catAttempts.length, 1, 'should attempt _cat/aliases only once');
         assert.equal(resolveAttempts.length, 3, 'should use _resolve/index on every call');
     } finally {
         await close();
