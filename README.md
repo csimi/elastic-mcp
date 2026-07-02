@@ -244,6 +244,8 @@ them, add the relevant index privileges: **`write`** (covers `index_document`, `
 Grant only the subset you need — for example drop `delete_index` if you never delete indices. Cluster
 `monitor` remains optional (see the fallback table below).
 
+#### Graceful privilege degradation
+
 Some tools degrade gracefully when privileges are missing, falling back **once** to a lower-privilege API
 and remembering that for the rest of the process so they don't retry the rejected endpoint:
 
