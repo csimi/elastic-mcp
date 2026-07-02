@@ -190,6 +190,27 @@ function registerIndexTools(server, client) {
             }
         })
     );
+
+    server.registerTool(
+        'list_shards',
+        {
+            title: 'List shards',
+            description: 'List the cluster\'s shards with their primary/replica role, state, document count, '
+                + 'store size, and hosting node (equivalent to _cat/shards). '
+                + 'The docs and store columns come back null without the cluster "monitor" privilege; '
+                + 'there is no lower-privilege source for per-shard rows, so a missing privilege surfaces as an error.',
+            annotations: { readOnlyHint: true },
+            inputSchema: {
+                index: z.string().optional().describe('Optional index name or pattern to filter the shards')
+            }
+        },
+        (args) => toToolResult(() => client.cat.shards({
+            index: args.index ?? '*',
+            format: 'json',
+            h: 'index,shard,prirep,state,docs,store,node',
+            s: 'index,shard'
+        }))
+    );
 }
 
 module.exports = { registerIndexTools };

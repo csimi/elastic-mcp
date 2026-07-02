@@ -71,6 +71,7 @@ Always registered, and all marked read-only (`readOnlyHint`).
 | `get_mapping` | Get field mappings for one or more indices; falls back to read-level `_field_caps` (field names + types) without `view_index_metadata`. |
 | `get_settings` | Get settings for one or more indices. |
 | `get_aliases` | List index aliases. |
+| `list_shards` | List shards with role, state, doc count, store size, and node (equivalent to `_cat/shards`); the doc count and store size come back null without cluster `monitor`. |
 | `get_kibana_object` | Fetch a Kibana saved object by `<type>:<id>`; decodes inline JSON-string fields (visState, searchSourceJSON, ...) and resolves `references[]` to titles. Reads `.kibana_analytics` / `.kibana`, so the key needs `read` on those. |
 | `cluster_health` | Cluster health, optionally scoped to indices. |
 | `cluster_stats` | Cluster-wide statistics. |

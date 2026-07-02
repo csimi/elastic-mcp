@@ -26,9 +26,10 @@ const { buildServer } = require('../src/server.js');
  * tools call, recording every request path so callers can assert on routing.
  *
  * @param {string} [version] - Version number reported at the root endpoint (default 9.0.0).
- * @param {{ forbidRoot?: boolean, forbidCat?: boolean, forbidCatAliases?: boolean, forbidMapping?: boolean }} [options] -
- *   When set, those endpoints return 403, simulating a key without the cluster `monitor` / index
- *   `view_index_metadata` privilege.
+ * @param {{ forbidRoot?: boolean, forbidCat?: boolean, forbidCatAliases?: boolean, forbidCatShards?: boolean, forbidMapping?: boolean, hideShardMonitorColumns?: boolean }} [options] -
+ *   When a `forbid*` flag is set, that endpoint returns 403, simulating a key without the cluster
+ *   `monitor` / index `view_index_metadata` privilege. `hideShardMonitorColumns` instead returns
+ *   _cat/shards rows with null `docs`/`store`, as the cluster does without cluster `monitor`.
  * @returns {Promise<FakeEs>}
  */
 function startFakeEs(version = '9.0.0', options = {}) {
@@ -123,6 +124,16 @@ function startFakeEs(version = '9.0.0', options = {}) {
             send(200, [{ alias: 'idx-alias', index: 'idx' }]);
             return;
         }
+        if (path.includes('/_cat/shards')) {
+            if (options.forbidCatShards === true) {
+                send(403, { error: { type: 'security_exception', reason: 'action [cluster:monitor/...] is unauthorized' }, status: 403 });
+                return;
+            }
+            const docs = options.hideShardMonitorColumns === true ? null : '5';
+            const store = options.hideShardMonitorColumns === true ? null : '3.1kb';
+            send(200, [{ index: 'idx', shard: '0', prirep: 'p', state: 'STARTED', docs, store, node: 'node-1' }]);
+            return;
+        }
         if (path.includes('/_doc/')) {
             send(200, { _index: 'idx', _id: '1', found: true, _source: { title: 'hello' } });
             return;
@@ -211,6 +222,7 @@ test('lists every read-only tool', async () => {
             'get_settings',
             'list_indices',
             'list_nodes',
+            'list_shards',
             'search'
         ]);
         for (const tool of tools) {
@@ -468,6 +480,74 @@ test('get_aliases falls back to _resolve/index and remembers it across calls', a
         const resolveAttempts = fake.paths.filter((path) => path.includes('/_resolve/index'));
         assert.equal(catAttempts.length, 1, 'should attempt _cat/aliases only once');
         assert.equal(resolveAttempts.length, 3, 'should use _resolve/index on every call');
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('list_shards routes to _cat/shards with the expected columns and sort', async () => {
+    const fake = await startFakeEs();
+    const { mcp, close } = await connectMcp(fake.url);
+    try {
+        const result = /** @type {CallToolResult} */ (await mcp.callTool({ name: 'list_shards', arguments: { index: 'idx' } }));
+        assert.equal(result.isError, undefined);
+        const text = firstText(result);
+        assert.match(text, /"shard": ?"0"/);
+        assert.match(text, /"node": ?"node-1"/);
+
+        const shardsRequest = fake.paths.find((path) => path.split('?')[0].endsWith('/_cat/shards/idx'));
+        assert.ok(shardsRequest, `expected a _cat/shards request, got ${JSON.stringify(fake.paths)}`);
+        assert.match(shardsRequest, /h=index%2Cshard%2Cprirep%2Cstate%2Cdocs%2Cstore%2Cnode/);
+        assert.match(shardsRequest, /s=index%2Cshard/);
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('list_shards defaults to the * pattern when no index is given', async () => {
+    const fake = await startFakeEs();
+    const { mcp, close } = await connectMcp(fake.url);
+    try {
+        await mcp.callTool({ name: 'list_shards', arguments: {} });
+        assert.ok(
+            fake.paths.some((path) => path.split('?')[0].endsWith('/_cat/shards/*')),
+            `expected a _cat/shards/* request, got ${JSON.stringify(fake.paths)}`
+        );
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('list_shards degrades gracefully when the monitor-hidden columns come back null', async () => {
+    const fake = await startFakeEs('9.0.0', { hideShardMonitorColumns: true });
+    const { mcp, close } = await connectMcp(fake.url);
+    try {
+        const result = /** @type {CallToolResult} */ (await mcp.callTool({ name: 'list_shards', arguments: {} }));
+        assert.equal(result.isError, undefined);
+        const text = firstText(result);
+        assert.match(text, /"docs": ?null/);
+        assert.match(text, /"store": ?null/);
+        assert.match(text, /"state": ?"STARTED"/);
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('list_shards surfaces a 403 as a tool error with no fallback', async () => {
+    const fake = await startFakeEs('9.0.0', { forbidCatShards: true });
+    const { mcp, close } = await connectMcp(fake.url);
+    try {
+        const result = /** @type {CallToolResult} */ (await mcp.callTool({ name: 'list_shards', arguments: {} }));
+        assert.equal(result.isError, true);
+        assert.match(firstText(result), /Error:/);
+        assert.ok(
+            fake.paths.every((path) => !path.includes('/_resolve/index')),
+            'list_shards must not attempt a _resolve/index fallback'
+        );
     } finally {
         await close();
         await fake.close();
