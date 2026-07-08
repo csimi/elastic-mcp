@@ -25,6 +25,14 @@
   ],
   "author": "David Csirmaz",
   "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/csimi/elastic-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/csimi/elastic-mcp/issues"
+  },
+  "homepage": "https://github.com/csimi/elastic-mcp#readme",
   "type": "commonjs",
   "dependencies": {
     "@elastic/elasticsearch": "^9.4.2",
