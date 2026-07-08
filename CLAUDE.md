@@ -29,8 +29,9 @@ src/
   util.js         tool-result + error helpers (jsonResult, errorResult, toToolResult, isAuthorizationError)
   tools/
     search.js     search, count, get_document
-    indices.js    list_indices, get_mapping, get_settings, get_aliases
+    indices.js    list_indices, get_mapping, get_settings, get_aliases, list_shards
     cluster.js    cluster_health, cluster_stats, cluster_info, list_nodes
+    kibana.js     get_kibana_object
     write.js      index_document, update_document, delete_document, create_index, delete_index
 test/
   config.test.js  readConfig / splitOriginAndPrefix
@@ -54,6 +55,11 @@ test/
   `monitor`) to `_resolve/index`, and `get_mapping` from `getMapping` (needs `view_index_metadata`) to
   `_field_caps` (needs only `read`). Each remembers the authorization failure in a closure flag for the
   process lifetime so it stops retrying the rejected endpoint.
+- **Kibana saved objects** (`tools/kibana.js`): `get_kibana_object` reads `.kibana_analytics` + `.kibana`
+  directly (user content vs. system content), decodes the JSON-as-string fields Kibana stores inline
+  (`visState`, `searchSourceJSON`, ...) via `decodeInlineJson`, and resolves each `references[]` entry to its
+  title. Those are restricted system indices, so the API key needs an `allow_restricted_indices` read entry
+  on `.kibana*`.
 - **Results & errors** (`util.js`): every tool returns through `toToolResult`, which serializes success with
   `jsonResult` and converts throws with `errorResult`. `errorResult` surfaces Elasticsearch `ResponseError`
   status + reason and never emits `"[object Object]"`. Use `isAuthorizationError` to detect 403 /
