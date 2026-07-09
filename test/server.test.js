@@ -76,6 +76,13 @@ function startFakeEs(version = '9.0.0', options = {}) {
             return;
         }
 
+        if (path.endsWith('/_query')) {
+            send(200, {
+                columns: [{ name: 'host', type: 'keyword' }, { name: 'count', type: 'long' }],
+                values: [['host-a', 3], ['host-b', 1]]
+            });
+            return;
+        }
         if (path.endsWith('/_search')) {
             if (path.includes('/boom/')) {
                 send(500, { error: { type: 'server_error', reason: 'kaboom' }, status: 500 });
@@ -215,6 +222,7 @@ test('lists every read-only tool', async () => {
             'cluster_info',
             'cluster_stats',
             'count',
+            'esql',
             'get_aliases',
             'get_document',
             'get_kibana_object',
@@ -295,6 +303,27 @@ test('search returns matching hits', async () => {
         assert.equal(result.isError, undefined);
         assert.match(firstText(result), /"title": ?"hello"/);
         assert.ok(fake.paths.some((path) => path === '/idx/_search'));
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('esql returns column metadata and keyed row objects', async () => {
+    const fake = await startFakeEs();
+    const { mcp, close } = await connectMcp(fake.url);
+    try {
+        const result = /** @type {CallToolResult} */ (await mcp.callTool({
+            name: 'esql',
+            arguments: { query: 'FROM idx | STATS count = COUNT(*) BY host' }
+        }));
+        assert.equal(result.isError, undefined);
+        const text = firstText(result);
+        assert.match(text, /"name": ?"host"/);
+        assert.match(text, /"type": ?"long"/);
+        assert.match(text, /"host": ?"host-a"/);
+        assert.match(text, /"count": ?3/);
+        assert.ok(fake.paths.some((path) => path.split('?')[0].endsWith('/_query')));
     } finally {
         await close();
         await fake.close();

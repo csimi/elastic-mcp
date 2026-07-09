@@ -28,7 +28,7 @@ src/
   connection.js   base-path-aware UndiciConnection subclass (factory)
   util.js         tool-result + error helpers (jsonResult, errorResult, toToolResult, isAuthorizationError)
   tools/
-    search.js     search, count, get_document
+    search.js     search, count, esql, get_document
     indices.js    list_indices, get_mapping, get_settings, get_aliases, list_shards
     cluster.js    cluster_health, cluster_stats, cluster_info, list_nodes
     kibana.js     get_kibana_object

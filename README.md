@@ -66,6 +66,7 @@ Always registered, and all marked read-only (`readOnlyHint`).
 | --- | --- |
 | `search` | Run a Query DSL search (query, aggs, sort, size, from, _source). |
 | `count` | Count documents matching an optional query. |
+| `esql` | Run an ES\|QL query (complete query string); returns column metadata plus keyed row objects. Requires Elasticsearch 8.11+. |
 | `get_document` | Fetch a single document by index and id. |
 | `list_indices` | List indices with health, status, doc count, and size; falls back to names-only via `_resolve/index` without cluster `monitor`. |
 | `get_mapping` | Get field mappings for one or more indices; falls back to read-level `_field_caps` (field names + types) without `view_index_metadata`. |
@@ -255,7 +256,7 @@ and remembering that for the rest of the process so they don't retry the rejecte
 | `get_mapping` | `view_index_metadata` | `_field_caps` (field names + types) | `read` |
 
 So a key with only `read` + `view_index_metadata` (or even just `read`) still gets useful results from
-`search`, `count`, `get_document`, `get_mapping`, and `list_indices`. The tools that have no lower-privilege
+`search`, `count`, `esql`, `get_document`, `get_mapping`, and `list_indices`. The tools that have no lower-privilege
 equivalent — `cluster_health`, `cluster_stats`, `cluster_info`, `list_nodes` (cluster `monitor`),
 `get_settings`, `get_aliases` (`view_index_metadata`), and `get_kibana_object` (restricted `.kibana*` read,
 see above) — return an authorization error without the privilege.
