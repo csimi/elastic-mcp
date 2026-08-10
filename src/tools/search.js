@@ -22,10 +22,16 @@ const { toToolResult } = require('../util.js');
  * (name/type pairs) and `values` (an array of rows, each a positional array); LLMs
  * consume the keyed form far more reliably than aligning positions by hand.
  *
+ * ES|QL reports non-fatal problems — default-limit/result truncation, failed type
+ * conversions that leave `null` cells, unsupported field types — only in the HTTP
+ * `Warning` header, never in the body, so they are threaded through here to keep a
+ * partial or lossy result from reading as complete.
+ *
  * @param {unknown} response
- * @returns {{ columns: EsqlColumn[], rows: Record<string, unknown>[] }}
+ * @param {string[] | null} [warnings]
+ * @returns {{ columns: EsqlColumn[], rows: Record<string, unknown>[], warnings?: string[] }}
  */
-function formatEsqlResponse(response) {
+function formatEsqlResponse(response, warnings) {
     const body = typeof response === 'object' && response !== null ? response : {};
     const rawColumns = /** @type {{ columns?: unknown }} */ (body).columns;
     const rawValues = /** @type {{ values?: unknown }} */ (body).values;
@@ -53,7 +59,42 @@ function formatEsqlResponse(response) {
         })
         : [];
 
-    return { columns, rows };
+    /** @type {{ columns: EsqlColumn[], rows: Record<string, unknown>[], warnings?: string[] }} */
+    const formatted = { columns, rows };
+    if (Array.isArray(warnings) && warnings.length > 0) {
+        formatted.warnings = warnings;
+    }
+
+    return formatted;
+}
+
+/**
+ * ES|QL reports an index the caller cannot read with the same "Unknown index"
+ * verification error it uses for one that genuinely does not exist. Annotate that
+ * case so a missing `read` privilege is not chased as a missing index.
+ *
+ * @param {unknown} error
+ * @returns {unknown}
+ */
+function annotateEsqlIndexError(error) {
+    if (typeof error !== 'object' || error === null) {
+        return error;
+    }
+
+    const body = /** @type {{ body?: unknown }} */ (error).body;
+    const esError = typeof body === 'object' && body !== null
+        ? /** @type {{ error?: unknown }} */ (body).error
+        : undefined;
+    const reason = typeof esError === 'object' && esError !== null
+        ? /** @type {{ reason?: unknown }} */ (esError).reason
+        : undefined;
+    if (typeof reason !== 'string' || !/unknown index/i.test(reason)) {
+        return error;
+    }
+
+    return new Error(`${reason} Note: ES|QL reports an index you lack the "read" privilege on identically to one that does `
+        + 'not exist. If you expect it to exist, confirm access with the count tool (a clean 403 means missing privilege) '
+        + 'or list_indices before concluding the index is absent.');
 }
 
 /**
@@ -131,15 +172,25 @@ function registerSearchTools(server, client) {
             description: 'Run an ES|QL (Elasticsearch Query Language) query and return the result as column metadata plus '
                 + 'row objects. Good for filtering, STATS aggregations, and sorting expressed as a piped query string, '
                 + 'e.g. `FROM idx | WHERE status == "open" | STATS count = COUNT(*) BY host | SORT count DESC`. '
-                + 'Requires Elasticsearch 8.11+.',
+                + 'Requires Elasticsearch 8.11+. An "Unknown index" error can also mean the index exists but you lack '
+                + 'the read privilege on it, not that it is absent; an "Unknown column" error can likewise mean '
+                + 'field-level security is hiding the field, not that it is misspelled. Results expose only what your '
+                + 'privileges allow — document-level security drops matching rows and wildcard `FROM` patterns skip '
+                + 'unauthorized indices, both without error — so treat counts as a lower bound and query a concrete index '
+                + 'when completeness matters. A `warnings` field, when present, flags a partial or lossy result '
+                + '(e.g. rows truncated to the default limit, or null cells from failed type conversions).',
             annotations: { readOnlyHint: true },
             inputSchema: {
                 query: z.string().describe('The complete ES|QL query string, e.g. `FROM my-index | LIMIT 10`')
             }
         },
         (args) => toToolResult(async () => {
-            const response = await client.esql.query({ query: args.query });
-            return formatEsqlResponse(response);
+            try {
+                const result = await client.esql.query({ query: args.query }, { meta: true });
+                return formatEsqlResponse(result.body, result.warnings);
+            } catch (error) {
+                throw annotateEsqlIndexError(error);
+            }
         })
     );
 

@@ -26,10 +26,13 @@ const { buildServer } = require('../src/server.js');
  * tools call, recording every request path so callers can assert on routing.
  *
  * @param {string} [version] - Version number reported at the root endpoint (default 9.0.0).
- * @param {{ forbidRoot?: boolean, forbidCat?: boolean, forbidCatAliases?: boolean, forbidCatShards?: boolean, forbidMapping?: boolean, hideShardMonitorColumns?: boolean }} [options] -
+ * @param {{ forbidRoot?: boolean, forbidCat?: boolean, forbidCatAliases?: boolean, forbidCatShards?: boolean, forbidMapping?: boolean, hideShardMonitorColumns?: boolean, esqlUnknownIndex?: boolean, esqlWarning?: boolean }} [options] -
  *   When a `forbid*` flag is set, that endpoint returns 403, simulating a key without the cluster
  *   `monitor` / index `view_index_metadata` privilege. `hideShardMonitorColumns` instead returns
  *   _cat/shards rows with null `docs`/`store`, as the cluster does without cluster `monitor`.
+ *   `esqlUnknownIndex` makes _query return the 400 `verification_exception` ES|QL emits both for a
+ *   missing index and for one the caller lacks the `read` privilege on. `esqlWarning` attaches the
+ *   `Warning` header ES|QL uses for non-fatal problems such as default-limit truncation.
  * @returns {Promise<FakeEs>}
  */
 function startFakeEs(version = '9.0.0', options = {}) {
@@ -77,6 +80,13 @@ function startFakeEs(version = '9.0.0', options = {}) {
         }
 
         if (path.endsWith('/_query')) {
+            if (options.esqlUnknownIndex === true) {
+                send(400, { error: { type: 'verification_exception', reason: 'Found 1 problem\nline 1:6: Unknown index [secret]' }, status: 400 });
+                return;
+            }
+            if (options.esqlWarning === true) {
+                res.setHeader('warning', '299 Elasticsearch-8.18.0 "No limit defined, adding default limit of [1000]"');
+            }
             send(200, {
                 columns: [{ name: 'host', type: 'keyword' }, { name: 'count', type: 'long' }],
                 values: [['host-a', 3], ['host-b', 1]]
@@ -324,6 +334,44 @@ test('esql returns column metadata and keyed row objects', async () => {
         assert.match(text, /"host": ?"host-a"/);
         assert.match(text, /"count": ?3/);
         assert.ok(fake.paths.some((path) => path.split('?')[0].endsWith('/_query')));
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('esql surfaces ES|QL warnings (e.g. default-limit truncation) alongside the rows', async () => {
+    const fake = await startFakeEs('8.18.0', { esqlWarning: true });
+    const { mcp, close } = await connectMcp(fake.url, 8);
+    try {
+        const result = /** @type {CallToolResult} */ (await mcp.callTool({
+            name: 'esql',
+            arguments: { query: 'FROM idx' }
+        }));
+        assert.equal(result.isError, undefined);
+        const text = firstText(result);
+        assert.match(text, /"warnings"/);
+        assert.match(text, /default limit/);
+        assert.match(text, /"host": ?"host-a"/);
+    } finally {
+        await close();
+        await fake.close();
+    }
+});
+
+test('esql annotates an "unknown index" error as a possible missing read privilege', async () => {
+    const fake = await startFakeEs('8.18.0', { esqlUnknownIndex: true });
+    const { mcp, close } = await connectMcp(fake.url, 8);
+    try {
+        const result = /** @type {CallToolResult} */ (await mcp.callTool({
+            name: 'esql',
+            arguments: { query: 'FROM secret | LIMIT 1' }
+        }));
+        assert.equal(result.isError, true);
+        const text = firstText(result);
+        assert.match(text, /Unknown index/);
+        assert.match(text, /"read" privilege/);
+        assert.match(text, /count|list_indices/);
     } finally {
         await close();
         await fake.close();
